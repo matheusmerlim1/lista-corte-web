@@ -30,3 +30,9 @@ Thumbs.db
 dist/
 build/
 .cache/
+
+# Auxiliar do SOLIDWORKS (PyInstaller)
+sw/build/
+sw/dist/
+*.spec
+__pycache__/

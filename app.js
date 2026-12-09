@@ -766,9 +766,39 @@ function parseRows(text, fonte){
 // Lê uma tabela (matriz de células) já com o cabeçalho reconhecido pelo nome das colunas.
 // Serve para o texto colado e para o .xlsx — os dois passam pelo mesmo caminho, então as
 // mesmas regras valem nas duas entradas.
-function lerTabela(tabela, fonte, origemTipo){
+// `opcoes` (opcional) — usado na leitura do SOLIDWORKS, onde o datacard tem a mesma coisa em
+// mais de uma propriedade (Title/TitlePT, Spec/SpecPT, MATERIAL/MaterialPT):
+//   preferir:     {campo: [títulos]} — se a coluna existir, ela é a do campo (TitlePT antes de Title)
+//   semPapel:     [campos] — a coluna não define tipo/detalhe (vira coluna extra)
+//   alternativas: {campo: [títulos]} — célula vazia no campo: usa a 1ª destas que tiver valor na
+//                 mesma linha (só para entender a peça; a exportação devolve as colunas como vieram)
+function lerTabela(tabela, fonte, origemTipo, opcoes){
   const cab = acharCabecalho(tabela);
   const mapa = cab.mapa;
+  const indicePorTitulo = {};
+  (cab.titulos||[]).forEach((t, i) => { const k = normCabec(t); if(k && indicePorTitulo[k]===undefined) indicePorTitulo[k] = i; });
+  const pref = (opcoes && opcoes.preferir) || {};
+  for(const [campo, nomes] of Object.entries(pref)){
+    const i = nomes.map(n => indicePorTitulo[normCabec(n)]).find(i => i!==undefined);
+    if(i===undefined) continue;
+    for(const c of Object.keys(mapa)) if(mapa[c]===i) delete mapa[c];   // a coluna muda de papel
+    mapa[campo] = i;
+  }
+  // semPapel: campos que não entram no entendimento da peça (a coluna segue como coluna extra)
+  for(const c of (opcoes && opcoes.semPapel) || []) delete mapa[c];
+  const alternativas = {};
+  for(const [campo, nomes] of Object.entries((opcoes && opcoes.alternativas) || {})){
+    alternativas[campo] = nomes.map(n => indicePorTitulo[normCabec(n)]).filter(i => i!==undefined);
+  }
+  // "Material <not specified>": o SOLIDWORKS escreve isso quando a peça não tem material
+  const vazioSW = v => semValor(v) || /^\s*material\s*<not specified>\s*$|<not specified>|n[ãa]o especificado/i.test(String(v));
+  const papel = (linha, campo) => {
+    const v = celula(linha, mapa, campo);
+    if(!(alternativas[campo] || []).length) return v;
+    if(!vazioSW(v)) return v;
+    for(const i of alternativas[campo]){ const a = (linha||[])[i]; if(!vazioSW(a)) return a; }
+    return vazioSW(v) ? "" : v;
+  };
   const parsed = [];
   const problems = [];
   const inicio = cab.linha + 1;
@@ -788,10 +818,11 @@ function lerTabela(tabela, fonte, origemTipo){
     const linha = tabela[i];
     if(!linha || !linha.some(c => String(c==null?"":c).trim())) continue;
     const item = celula(linha, mapa, "item");
+    const textoPapel = campo => { const v = papel(linha, campo); return v==null ? "" : String(v).trim(); };
     const bruto = {
-      titulo: texto(linha, "titulo"),
-      especificacao: texto(linha, "especificacao"),
-      descricao: texto(linha, "descricao")
+      titulo: textoPapel("titulo"),
+      especificacao: textoPapel("especificacao"),
+      descricao: textoPapel("descricao")
     };
     let tipo, detalhe, complemento = "";
     if(papeis){
@@ -813,7 +844,7 @@ function lerTabela(tabela, fonte, origemTipo){
     // agrupamento — no texto da medida atrapalhariam a leitura de espessura e comprimento.
     if(complemento && !tipoCortavel(tipo) && detalhe !== tipo) detalhe = `${detalhe} · ${complemento}`;
     const especificacao = tipo, descricao = detalhe;
-    const material = celula(linha, mapa, "material");
+    const material = papel(linha, "material");
     // descarta só o que é mesmo lixo: linha sem nenhum texto útil ou marcada como esboço
     if(isJunkRow(especificacao) && isJunkRow(descricao)) continue;
     const {qtd, suposta} = qtdDaCelula(celula(linha, mapa, "qtd"), dec.qtd);
@@ -840,6 +871,8 @@ function lerTabela(tabela, fonte, origemTipo){
       n *= u ? (campo==="area" ? FATOR_AREA[u] : FATOR_COMP[u]) || 1 : escala[campo];
       if(modo[campo] === "total" && qtd > 0) n /= qtd;
       medidas[campo] = n;
+      // unidade do título ("LENGTH (mm)"): a exportação no padrão do documento volta nela
+      if(!u && escala[campo] !== 1) medidas[campo+"Escala"] = escala[campo];
     }
     // colunas que ESTA lista tinha (as que faltarem saem como "-" na lista final) e as
     // colunas fora do padrão, que viajam junto com a linha
@@ -2179,6 +2212,15 @@ const els = {
   xlsxAddInput: document.getElementById("xlsxAddInput"),
   pastaInput: document.getElementById("pastaInput"),
   importReport: document.getElementById("importReport"),
+  swBtn: document.getElementById("swBtn"),
+  swPanel: document.getElementById("swPanel"),
+  colunasWrap: document.getElementById("colunasWrap"),
+  colunasDetails: document.getElementById("colunasDetails"),
+  colunasLista: document.getElementById("colunasLista"),
+  colunasResumo: document.getElementById("colunasResumo"),
+  colunasTodasBtn: document.getElementById("colunasTodasBtn"),
+  colunasNenhumaBtn: document.getElementById("colunasNenhumaBtn"),
+  colunasFixasAviso: document.getElementById("colunasFixasAviso"),
   addPasteBtn: document.getElementById("addPasteBtn"),
   sourcesWrap: document.getElementById("sourcesWrap"),
   sourcesList: document.getElementById("sourcesList"),
@@ -2295,6 +2337,7 @@ function updateFormatOptsVisibility(){
     els.abasOriginalSel.dataset.pronto = "1";
   }
   els.pageSizeWrap.hidden = els.pageModeSel.value !== "fixed";
+  renderColunasExport();
 }
 function currentPageOpts(){
   return {mode: els.pageModeSel.value, size: parseInt(els.pageSizeInput.value,10) || 14};
@@ -2390,6 +2433,7 @@ function runPipeline(rows, problems, sourceLabel, append){
   renderSources();
   els.contentSection.hidden = false;
   els.exportSection.hidden = false;
+  renderColunasExport();
   els.previewPanel.hidden = true;
 }
 
@@ -2493,6 +2537,7 @@ function reprocessGrouped(){
   renderSources();
   els.contentSection.hidden = false;
   els.exportSection.hidden = false;
+  renderColunasExport();
   els.previewPanel.hidden = true;
 }
 els.reprocessBtn.addEventListener("click", reprocessGrouped);
@@ -2746,6 +2791,289 @@ async function importarPasta(input){
   if(outros) els.parseStatus.textContent += `  (${outros} arquivo(s) de outro tipo na pasta ignorado(s).)`;
 }
 els.pastaInput.addEventListener("change", ()=> importarPasta(els.pastaInput));
+
+/* ---------------- colunas do Excel (seção 6) ---------------- */
+// Nos formatos de planilha própria ("Excel simples" e "Mesmo padrão do documento lido") a pessoa
+// escolhe quais colunas saem. Lista lida do SOLIDWORKS traz TODAS as propriedades do datacard
+// (Title, TitlePT, Spec, SpecPT, ANGLE1, UNIT_OF_MEASURE…) e quase nunca se quer todas no arquivo.
+// A escolha é guardada pelo nome da coluna, então vale para as próximas listas também.
+const COLUNAS_OCULTAS_KEY = "listaCorteColunasOcultas";
+let colunasOcultas = new Set();
+try{ colunasOcultas = new Set(JSON.parse(localStorage.getItem(COLUNAS_OCULTAS_KEY) || "[]")); }catch(e){}
+function salvarColunasOcultas(){ try{ localStorage.setItem(COLUNAS_OCULTAS_KEY, JSON.stringify([...colunasOcultas])); }catch(e){} }
+function chaveColuna(titulo){ return normCabec(titulo) || String(titulo==null?"":titulo).trim().toLowerCase(); }
+function formatoComColunasLivres(format){ return format === "simples" || format === "original"; }
+// tira da aba as colunas desmarcadas; se TODAS estiverem desmarcadas, devolve a aba inteira
+// (planilha sem coluna nenhuma não serve para nada)
+function filtrarColunasDaAba(aba){
+  const manter = aba.headers.map((h, i) => colunasOcultas.has(chaveColuna(h)) ? -1 : i).filter(i => i >= 0);
+  if(!manter.length || manter.length === aba.headers.length) return aba;
+  return Object.assign({}, aba, {
+    headers: manter.map(i => aba.headers[i]),
+    rows: aba.rows.map(r => manter.map(i => r[i]))
+  });
+}
+// todas as colunas que o arquivo teria (união das abas), na ordem em que aparecem
+function colunasDoPlanoAtual(){
+  let abas = [];
+  try{ abas = planoBruto(els.exportContentSel.value, els.exportFormatSel.value); }catch(e){ return []; }
+  const vistas = new Map();
+  for(const a of abas) for(const h of a.headers || []){
+    const k = chaveColuna(h);
+    if(k && !vistas.has(k)) vistas.set(k, String(h));
+  }
+  return [...vistas].map(([chave, titulo]) => ({chave, titulo}));
+}
+function renderColunasExport(){
+  if(!els.colunasWrap) return;
+  const livres = formatoComColunasLivres(els.exportFormatSel.value);
+  const temDados = lastGrouped && lastGrouped.length > 0;
+  els.colunasFixasAviso.hidden = livres || !temDados;
+  if(!livres || !temDados){ els.colunasWrap.hidden = true; return; }
+  const cols = colunasDoPlanoAtual();
+  els.colunasWrap.hidden = !cols.length;
+  const marcadas = cols.filter(c => !colunasOcultas.has(c.chave)).length;
+  els.colunasResumo.textContent = marcadas === cols.length
+    ? `— todas as ${cols.length} saem no arquivo`
+    : `— ${marcadas} de ${cols.length} saem no arquivo`;
+  const html = cols.map(c => {
+    const on = !colunasOcultas.has(c.chave);
+    return `<label class="${on ? "" : "desligada"}"><input type="checkbox" data-coluna="${escapeHtml(c.chave)}"${on ? " checked" : ""}> ${escapeHtml(c.titulo)}</label>`;
+  }).join("");
+  els.colunasLista.innerHTML = html;
+  // a mesma escolha aparece no painel do SOLIDWORKS, logo depois da leitura
+  const noPainel = document.getElementById("swColunas");
+  if(noPainel){
+    noPainel.innerHTML = html;
+    const r = document.getElementById("swColunasResumo");
+    if(r) r.textContent = els.colunasResumo.textContent;
+  }
+}
+function colunasMudaram(){
+  salvarColunasOcultas();
+  renderColunasExport();
+  // prévia aberta: redesenha com as colunas novas
+  if(!els.previewPanel.hidden) els.previewBtn.click();
+}
+document.addEventListener("change", ev => {
+  if(!ev.target.closest || !ev.target.closest("#colunasLista, #swColunas")) return;
+  const cb = ev.target.closest("input[data-coluna]");
+  if(!cb) return;
+  if(cb.checked) colunasOcultas.delete(cb.dataset.coluna); else colunasOcultas.add(cb.dataset.coluna);
+  colunasMudaram();
+});
+els.colunasTodasBtn.addEventListener("click", () => {
+  for(const c of colunasDoPlanoAtual()) colunasOcultas.delete(c.chave);
+  colunasMudaram();
+});
+els.colunasNenhumaBtn.addEventListener("click", () => {
+  for(const c of colunasDoPlanoAtual()) colunasOcultas.add(c.chave);
+  colunasMudaram();
+});
+if(els.abasOriginalSel) els.abasOriginalSel.addEventListener("change", renderColunasExport);
+
+/* ---------------- leitura direta do SOLIDWORKS (auxiliar local) ---------------- */
+// O navegador não abre .SLDASM/.SLDPRT. Quem lê é o auxiliar (sw/lista_corte_sw.py, distribuído
+// como lista-corte-sw.exe nas Releases do GitHub), que roda no PC com o SOLIDWORKS e atende em
+// 127.0.0.1. Ele abre um SOLIDWORKS só dele (o do usuário não é tocado), percorre a montagem e
+// devolve uma tabela (cabeçalho + linhas) que entra pelo mesmo lerTabela das planilhas.
+// Versões: a página sempre é a mais nova (GitHub Pages); o auxiliar se atualiza sozinho pelas
+// Releases. Se a página precisar de um auxiliar mais novo (SW_PROTOCOLO_MIN), ela pede a
+// atualização com um botão.
+const SW_URL = "http://127.0.0.1:47321";
+const SW_PROTOCOLO_MIN = 1;
+const SW_DOWNLOAD = "https://github.com/matheusmerlim1/lista-corte-web/releases/latest/download/lista-corte-sw.exe";
+// o datacard tem a mesma coisa em inglês e em português: o português é o que a ferramenta
+// entende ("Perfil Estrutural" é perfil; "Structural Profile" não). Célula vazia: a próxima.
+const SW_OPCOES = {
+  preferir: {titulo:["TitlePT","Título","Titulo"], especificacao:["SpecPT"], material:["MaterialPT"]},
+  // "Description" do datacard repete o resto em inglês ("Hexagon nut, ISO 4032, Carbon steel…"):
+  // o detalhe da peça é o SpecPT/Spec ("ISO 4032 - M6 - 8"); Description fica só como coluna
+  // "Dimensões"/"Size" vêm vazias em parte das peças (chapas): não podem mandar no detalhe,
+  // entram só como alternativa do SpecPT/Spec
+  semPapel: ["descricao", "dimensoes"],
+  alternativas: {
+    // sem datacard nenhum: o item da cut list é o tipo e o nome da peça o detalhe (o contrário
+    // inventaria medida: "Item da lista de corte1" virava barra de 1 mm numa peça com "barra" no nome)
+    titulo: ["Title","Denominação","Denominacao","Description","Descrição","Cut list","Part Number"],
+    especificacao: ["Spec","Specification","Especificação","Dimensões","Dimensoes","Dimensions","Size","Part Number"],
+    material: ["Material","MATERIAL"]
+  }
+};
+async function swFetch(caminho, corpo, tempoMs=5000){
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), tempoMs);
+  try{
+    const r = await fetch(SW_URL + caminho, corpo === undefined
+      ? {signal: ctl.signal}
+      : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(corpo), signal: ctl.signal});
+    const d = await r.json();
+    if(!r.ok) throw new Error(d && d.erro ? d.erro : `HTTP ${r.status}`);
+    return d;
+  } finally { clearTimeout(t); }
+}
+function swPainel(html, erro){
+  els.swPanel.hidden = false;
+  els.swPanel.classList.toggle("err", !!erro);
+  els.swPanel.innerHTML = html;
+}
+const swEspera = ms => new Promise(r => setTimeout(r, ms));
+function swHtmlSemAuxiliar(){
+  return `<p><b>Para ler do SOLIDWORKS, baixe o programa auxiliar (só na primeira vez).</b></p>
+    <p>Este site roda no navegador, e o navegador não tem acesso aos arquivos do SOLIDWORKS (.SLDASM / .SLDPRT) — só o próprio SOLIDWORKS consegue abrir uma montagem. O <b>lista-corte-sw.exe</b> é um programa pequeno que fica no seu PC (precisa do SOLIDWORKS instalado): ele abre a montagem, percorre todas as peças e manda a lista de material para esta página.</p>
+    <div class="sw-acoes sw-baixar">
+      <a class="btn-primary" href="${SW_DOWNLOAD}" data-sw="baixar"><span aria-hidden="true">⬇</span> Baixar o programa auxiliar (lista-corte-sw.exe)</a>
+      <button class="btn-secondary" type="button" data-sw="tentar">Já abri o programa — continuar</button>
+    </div>
+    <ol class="sw-passos">
+      <li><b>Baixe</b> pelo botão acima e <b>abra</b> o arquivo baixado. Se o Windows avisar que o programa não é conhecido, clique em <i>Mais informações → Executar assim mesmo</i>.</li>
+      <li>Abre uma <b>janela preta</b>: deixe ela aberta enquanto usa a página (fechar = desligar o auxiliar).</li>
+      <li>A página percebe sozinha quando o programa abre e já pede o arquivo. Se o navegador perguntar se a página pode acessar <i>dispositivos da rede local</i>, permita (é o próprio PC).</li>
+    </ol>
+    <p class="help" id="swEsperandoMsg">Esperando o programa auxiliar abrir…</p>
+    <p class="help">Nas próximas vezes é só abrir o programa já baixado: ele se atualiza sozinho quando houver versão nova.</p>`;
+}
+// Depois de mostrar o "baixe o programa", a página fica conferindo se ele abriu (a cada 2 s,
+// por até 15 min) e continua a leitura sozinha — a pessoa não precisa voltar e clicar de novo.
+let swEspera_id = 0;
+async function swAguardarAuxiliar(){
+  const meu = ++swEspera_id;
+  const fim = Date.now() + 15*60*1000;
+  while(meu === swEspera_id && Date.now() < fim){
+    await swEspera(2000);
+    if(meu !== swEspera_id || els.swPanel.hidden || !document.getElementById("swEsperandoMsg")) return;
+    try{
+      const st = await swFetch("/status", undefined, 1500);
+      if(st && st.app === "lista-corte-sw"){
+        if(meu === swEspera_id){ swEspera_id++; lerDoSolidWorks(); }
+        return;
+      }
+    }catch(e){ /* ainda não abriu */ }
+  }
+  const msg = document.getElementById("swEsperandoMsg");
+  if(meu === swEspera_id && msg) msg.textContent = "O programa não respondeu. Abra o lista-corte-sw.exe e clique em “Já abri o programa — continuar”.";
+}
+async function swAtualizar(){
+  try{
+    const r = await swFetch("/atualizar", {}, 15000);
+    if(!r.ok){ swPainel(`<p>${escapeHtml(r.msg || "Nada a atualizar.")}</p>`); return; }
+    swPainel(`<p>${escapeHtml(r.msg)}…</p>`);
+    for(let i = 0; i < 60; i++){
+      await swEspera(2000);
+      try{
+        const st = await swFetch("/status", undefined, 1500);
+        if(st.protocolo >= SW_PROTOCOLO_MIN && !(st.atualizacao && st.atualizacao.disponivel)){
+          swPainel(`<p>Auxiliar atualizado para a versão <b>${escapeHtml(st.versao)}</b>. Pode ler o arquivo.</p>`);
+          return;
+        }
+      }catch(e){ /* reiniciando */ }
+    }
+    swPainel(`<p>O auxiliar não voltou depois de atualizar. Abra o <b>lista-corte-sw.exe</b> de novo.</p>`, true);
+  }catch(err){
+    swPainel(`<p>Não consegui atualizar: ${escapeHtml(err.message || String(err))}</p><p><a href="${SW_DOWNLOAD}">Baixe a versão nova</a> e abra no lugar da antiga.</p>`, true);
+  }
+}
+els.swPanel.addEventListener("click", ev => {
+  const b = ev.target.closest("[data-sw]");
+  if(!b) return;
+  if(b.dataset.sw === "baixar"){
+    // o download começa pelo próprio link; a espera pelo programa continua rodando
+    const msg = document.getElementById("swEsperandoMsg");
+    if(msg) msg.textContent = "Baixando… abra o arquivo quando terminar. Esperando o programa auxiliar abrir…";
+    return;
+  }
+  if(b.dataset.sw === "todas"){ els.colunasTodasBtn.click(); return; }
+  if(b.dataset.sw === "nenhuma"){ els.colunasNenhumaBtn.click(); return; }
+  if(b.dataset.sw === "tentar") lerDoSolidWorks();
+  else if(b.dataset.sw === "atualizar") swAtualizar();
+  else if(b.dataset.sw === "fechar") els.swPanel.hidden = true;
+});
+let swOcupado = false;
+// a tabela devolvida pelo auxiliar entra na consolidação (soma ao que já estiver carregado,
+// como arrastar um arquivo). Separado de lerDoSolidWorks para os testes poderem chamar direto.
+function importarTabelasDoSolidWorks(listas){
+  const append = lastGrouped.length > 0;
+  const usados = new Set(append ? currentSources().map(s => s.label) : []);
+  const rows = [], problems = [], relatorio = [], lidos = [];
+  let nColunas = 0;
+  for(const l of listas || []){
+    if(l.erro){ relatorio.push({nome:l.fonte, ok:false, txt:l.erro}); problems.push(`${l.fonte}: ${l.erro}`); continue; }
+    const fonte = uniqueSourceLabel(l.fonte, usados, !append);
+    usados.add(fonte);
+    const r = lerTabela(l.tabela, fonte, "solidworks", SW_OPCOES);
+    rows.push(...r.rows);
+    problems.push(...r.problems, ...(l.avisos || []).map(a => `${l.fonte}: ${a}`));
+    nColunas = Math.max(nColunas, (l.tabela[0] || []).length);
+    relatorio.push({nome:l.fonte, ok:r.rows.length > 0,
+      txt:`${l.tabela.length - 1} peça(s)/item(ns) de cut list distintos, ${(l.tabela[0]||[]).length} coluna(s)` +
+          ((l.avisos||[]).length ? ` — ${l.avisos.length} aviso(s): ${l.avisos.join("; ")}` : "")});
+    lidos.push(l.fonte);
+  }
+  mostrarRelatorio(relatorio);
+  if(!rows.length) return {rows, problems, nColunas};
+  runPipeline(rows, problems, lidos.length === 1 ? `SOLIDWORKS "${lidos[0]}"` : `${lidos.length} arquivos do SOLIDWORKS`, append);
+  return {rows, problems, nColunas};
+}
+async function lerDoSolidWorks(){
+  if(swOcupado) return;
+  swEspera_id++;            // uma leitura começando encerra a espera pelo programa auxiliar
+  swOcupado = true;
+  els.swBtn.disabled = true;
+  try{
+    let st = null;
+    try{ st = await swFetch("/status", undefined, 2500); }catch(e){ st = null; }
+    if(!st || st.app !== "lista-corte-sw"){ swPainel(swHtmlSemAuxiliar()); swAguardarAuxiliar(); return; }
+    if((st.protocolo||0) < SW_PROTOCOLO_MIN){
+      swPainel(`<p><b>O auxiliar aberto (versão ${escapeHtml(st.versao)}) é antigo para esta página.</b></p>
+        <div class="sw-acoes"><button class="btn-primary" type="button" data-sw="atualizar">⟳ Atualizar auxiliar</button></div>`, true);
+      return;
+    }
+    const aviso = st.atualizacao && st.atualizacao.disponivel
+      ? `<p class="help">Há uma versão nova do auxiliar (${escapeHtml(st.atualizacao.versao)}). <button class="btn-toggle" type="button" data-sw="atualizar">Atualizar agora</button></p>` : "";
+    swPainel(`<p>Escolha a montagem ou peça na janela do Windows que abriu (pode estar atrás do navegador).</p>${aviso}`);
+    const esc = await swFetch("/escolher", {}, 30*60*1000);
+    const caminhos = esc.caminhos || [];
+    if(!caminhos.length){ swPainel(`<p>Nenhum arquivo escolhido.</p>`); return; }
+    const {job} = await swFetch("/ler", {caminhos});
+    let j;
+    for(;;){
+      j = await swFetch("/job/" + job, undefined, 10000);
+      const pct = j.progresso != null ? Math.round(j.progresso*100) : null;
+      swPainel(`<p>${escapeHtml(j.msg || "Lendo…")}</p>` +
+        (pct != null ? `<div class="sw-barra" role="progressbar" aria-label="Andamento da leitura" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>` : ""));
+      if(j.estado !== "lendo") break;
+      await swEspera(800);
+    }
+    if(j.estado === "erro"){ swPainel(`<p><b>Erro na leitura:</b> ${escapeHtml(j.erro || "")}</p>`, true); return; }
+    const r = importarTabelasDoSolidWorks(j.listas);
+    if(!r.rows.length){ swPainel(`<p>Nenhuma linha lida. ${escapeHtml(r.problems.join(" | "))}</p>`, true); return; }
+    // as propriedades só saem no formato "Mesmo padrão do documento" (o "Excel simples" tem
+    // colunas fixas): depois de ler do SOLIDWORKS, a exportação passa para ele
+    if(els.exportFormatSel.value !== "original"){
+      els.exportFormatSel.value = "original";
+      els.exportFormatSel.dispatchEvent(new Event("change"));
+    }
+    swPainel(`<p>Lido do SOLIDWORKS: <b>${r.rows.length}</b> linha(s) com <b>todas as propriedades</b> das peças e dos perfis (cut list) — ${r.nColunas} coluna(s).</p>
+      <p><b>Escolha as propriedades que vão para o Excel</b> <span id="swColunasResumo" class="colunas-resumo"></span></p>
+      <div class="sw-acoes" style="margin:4px 0 6px;">
+        <button class="btn-toggle" type="button" data-sw="todas">Marcar todas</button>
+        <button class="btn-toggle" type="button" data-sw="nenhuma">Desmarcar todas</button>
+      </div>
+      <div id="swColunas" class="colunas-lista"></div>
+      <p class="help" style="margin-top:8px;">"Peça · …" são as propriedades da peça soldada a que o perfil pertence. A mesma escolha fica em <b>Colunas do Excel</b> (seção 6), guardada neste navegador; a exportação foi posta em "Mesmo padrão do documento", que leva as propriedades.</p>
+      <div class="sw-acoes"><button class="btn-toggle" type="button" data-sw="fechar">✕ Fechar</button></div>`);
+    renderColunasExport();
+  }catch(err){
+    const msg = err && err.name === "AbortError" ? "o auxiliar não respondeu a tempo" : (err && err.message ? err.message : String(err));
+    swPainel(`<p><b>Falha ao falar com o auxiliar:</b> ${escapeHtml(msg)}</p>
+      <div class="sw-acoes"><button class="btn-secondary" type="button" data-sw="tentar">Tentar de novo</button></div>`, true);
+  }finally{
+    swOcupado = false;
+    els.swBtn.disabled = false;
+  }
+}
+els.swBtn.addEventListener("click", lerDoSolidWorks);
+
 
 (function ligarArrastarSoltar(){
   // O realce fica no campo de colar, nao numa camada sobre a pagina: assim o mesmo lugar
@@ -3017,8 +3345,10 @@ function valorDoCampo(reg, campo){
   if(campo==="area" || campo==="comprimento"){
     const u = md[campo];
     if(u==null || !isFinite(u)) return null;
-    // valor do próprio documento: volta como veio, sem arredondar para 2 casas
-    return Math.round((md[campo+"Modo"]==="total" ? u*qtd : u)*1e6)/1e6;
+    // valor do próprio documento: volta como veio, sem arredondar para 2 casas, e na unidade
+    // do título da coluna ("Comprimento (mm)" volta em mm, não no metro usado nas contas)
+    const esc = md[campo+"Escala"] || 1;
+    return Math.round((md[campo+"Modo"]==="total" ? u*qtd : u)/esc*1e6)/1e6;
   }
   if(campo==="qtd") return Number(v)||0;
   // demais colunas reconhecidas (Dimensões, Código, Acabamento…): texto como veio
@@ -3125,6 +3455,7 @@ function medidasDoGrupo(g){
     const q = com.reduce((s,o)=> s + (Number(o.qtd)||0), 0);
     out[campo] = q > 0 ? com.reduce((s,o)=> s + o.medidas[campo]*(Number(o.qtd)||0), 0)/q : com[0].medidas[campo];
     out[campo+"Modo"] = com[0].medidas[campo+"Modo"];
+    if(com[0].medidas[campo+"Escala"]) out[campo+"Escala"] = com[0].medidas[campo+"Escala"];
     // só vale para o grupo inteiro se todas as linhas trouxeram o valor
     out[campo+"Completo"] = com.length === origem.length;
   }
@@ -3203,7 +3534,7 @@ function linhasLLI(rows, inicio=1){
 // nenhum item solto
 function planoDeExportacao(content, format){
   const abas = planoBruto(content, format);
-  return abas.filter(a => a.rows.length);
+  return abas.filter(a => a.rows.length).map(a => formatoComColunasLivres(format) ? filtrarColunasDaAba(a) : a);
 }
 
 function planoBruto(content, format){
@@ -3306,7 +3637,7 @@ els.exportFinalBtn.addEventListener("click", async ()=>{
     try{
       let blob, filename;
       if(format==="original"){
-        blob = buildXlsxWorkbookBlob(abasDoPadraoOriginal());
+        blob = buildXlsxWorkbookBlob(abasDoPadraoOriginal().map(filtrarColunasDaAba));
         filename = "lista_no_padrao_do_documento.xlsx";
       } else if(format==="consolidada"){
         blob = await buildConsolidadoLLIXlsx(true, currentPageOpts());
@@ -3318,7 +3649,7 @@ els.exportFinalBtn.addEventListener("click", async ()=>{
           planoDeExportacao(content, format).map(a => ({name:a.name, rows:a.fonte})));
         filename = "lista_consolidada_lista_preliminar.xlsx";
       } else {
-        blob = buildXlsxWorkbookBlob([buildTudoNumaAbaSheet("Lista consolidada")]);
+        blob = buildXlsxWorkbookBlob([filtrarColunasDaAba(buildTudoNumaAbaSheet("Lista consolidada"))]);
         filename = "lista_consolidada.xlsx";
       }
       await saveFile(filename, blob, els.exportFinalStatus);
@@ -3354,7 +3685,7 @@ els.exportFinalBtn.addEventListener("click", async ()=>{
     els.exportFinalStatus.textContent = "Gerando…"; els.exportFinalStatus.className = "status-msg";
     try{
       await saveFile("lista_no_padrao_do_documento.xlsx",
-        buildXlsxWorkbookBlob(abasDoPadraoOriginal()), els.exportFinalStatus);
+        buildXlsxWorkbookBlob(abasDoPadraoOriginal().map(filtrarColunasDaAba)), els.exportFinalStatus);
     }catch(err){
       els.exportFinalStatus.textContent = "Erro ao gerar: " + (err && err.message ? err.message : err);
       els.exportFinalStatus.className = "status-msg err";
@@ -3383,7 +3714,7 @@ els.exportFinalBtn.addEventListener("click", async ()=>{
       blob = await buildLLIXlsxFromTemplate([{name:"LLI", rows}], content==="compactada" || content==="outro");
       filename = `${filenameBase}_lista_consolidada_LLI.xlsx`;
     } else {
-      blob = buildXlsxWorkbookBlob([buildSimpleGenericSheet(rows, sheetName)]);
+      blob = buildXlsxWorkbookBlob([filtrarColunasDaAba(buildSimpleGenericSheet(rows, sheetName))]);
       filename = `${filenameBase}.xlsx`;
     }
     await saveFile(filename, blob, els.exportFinalStatus);
@@ -3917,6 +4248,27 @@ function computeChapaGroup(b, idx, container){
 }
 
 /* ---------------- seção de barras / tubos ---------------- */
+// Peças de corte de um grupo de barra. O grupo junta linhas com a mesma especificação, mas
+// cada linha pode trazer o SEU comprimento (cut list do SOLIDWORKS: 24 cantoneiras "L3\" x
+// 3/16\"" de 4 comprimentos diferentes; lista com "Comprimento unitário"). O corte precisa de
+// cada comprimento com a sua quantidade — a média daria o mesmo total em metros, mas outro plano
+// de corte. Sem comprimento por linha, vale o do grupo. O extra (%) vai na peça mais longa.
+function pecasDeCorteDoGrupo(g, cls){
+  const origem = (g.origem || []).filter(o => !o.secao);
+  const comL = origem.filter(o => o.medidas && o.medidas.comprimento > 0 && (Number(o.qtd)||0) > 0);
+  const umaSo = [{len:cls.length, qty:g.qtd, label:fmt(cls.length,0), continuo:cls.continuo}];
+  if(cls.continuo || !comL.length || comL.length !== origem.length) return umaSo;
+  const porL = new Map();
+  for(const o of comL){
+    const L = Math.round(o.medidas.comprimento*1000*10)/10;
+    porL.set(L, (porL.get(L)||0) + Number(o.qtd));
+  }
+  if(porL.size < 2) return umaSo;
+  const pecas = [...porL].sort((a,b) => b[0]-a[0]).map(([L, q]) => ({len:L, qty:q, label:fmt(L,0), continuo:false}));
+  const extra = (Number(g.qtd)||0) - pecas.reduce((s,p) => s + p.qty, 0);
+  if(extra > 0) pecas[0].qty += extra;
+  return pecas;
+}
 function renderBarrasSection(grouped){
   els.barrasToggleAllBtn.textContent = "▾ Minimizar todos os perfis";
   const buckets = new Map();
@@ -3935,7 +4287,7 @@ function renderBarrasSection(grouped){
     // especificação original (ex: "Tubo", "Perfil Estrutural", "Cantoneira") — usada como
     // "título" curto nas planilhas que separam título de especificação/spec detalhada
     if(!b.especOriginal) b.especOriginal = g.especificacao;
-    b.pieces.push({len:cls.length, qty:g.qtd, label:fmt(cls.length,0), continuo:cls.continuo});
+    for(const pc of pecasDeCorteDoGrupo(g, cls)) b.pieces.push(pc);
   });
 
   els.barraGroups.innerHTML = "";

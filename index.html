@@ -7,7 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%E2%9C%82%EF%B8%8F%3C/text%3E%3C/svg%3E">
 <title>Lista &amp; Corte</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=20261028">
+<link rel="stylesheet" href="styles.css?v=20261209">
 
 </head>
 <body>
@@ -60,10 +60,13 @@ Comprimento Total dos Tubos - 113,7 m"></textarea>
         <span aria-hidden="true">📁</span> Importar pasta
         <input type="file" id="pastaInput" webkitdirectory directory multiple class="file-input">
       </label>
+      <button class="btn-secondary" id="swBtn" type="button" title="Escolha uma montagem ou peça do SOLIDWORKS: o auxiliar instalado no seu PC percorre todos os componentes (subconjuntos inclusive) e lê as propriedades e as cut lists. Soma ao que já está carregado."><span aria-hidden="true">🧩</span> Ler do SOLIDWORKS</button>
       <button class="btn-secondary" id="clearBtn" type="button">Limpar</button>
       <span class="status-msg" id="parseStatus" role="status"></span>
     </div>
+    <p class="help sw-dica" style="margin-top:6px;"><span aria-hidden="true">🧩</span> <b>Ler do SOLIDWORKS</b> precisa de um programa auxiliar no PC, porque o site não consegue abrir o assembly sozinho. Primeira vez? <a href="https://github.com/matheusmerlim1/lista-corte-web/releases/latest/download/lista-corte-sw.exe">Baixe o programa auxiliar (lista-corte-sw.exe)</a>, abra e deixe a janela dele aberta.</p>
     <p class="help" style="margin-top:6px;">Também dá para <b>arrastar o arquivo (ou a pasta) do Windows e soltar no campo acima</b> (ou em qualquer lugar da página): ele é somado à consolidação. O PDF precisa ter o texto selecionável (os exportados do CAD têm); PDF escaneado, só imagem, não tem texto para ler.</p>
+    <div id="swPanel" class="import-report sw-panel" role="status" aria-live="polite" hidden></div>
     <div id="importReport" class="import-report" hidden></div>
     <div id="sourcesWrap" class="sources-wrap" hidden>
       <span class="sources-label">Listas carregadas</span>
@@ -195,6 +198,18 @@ Comprimento Total dos Tubos - 113,7 m"></textarea>
         </select>
       </div>
     </div>
+    <div id="colunasWrap" class="colunas-wrap" hidden>
+      <details id="colunasDetails">
+        <summary>Colunas do Excel <span id="colunasResumo" class="colunas-resumo"></span></summary>
+        <p class="help">Desmarque as colunas que não quer no arquivo (as propriedades lidas do SOLIDWORKS aparecem todas aqui). Vale para a pré-visualização e para o Excel gerado, e a escolha fica guardada neste navegador.</p>
+        <div class="row-actions" style="margin:6px 0 8px;">
+          <button class="btn-toggle" type="button" id="colunasTodasBtn">Marcar todas</button>
+          <button class="btn-toggle" type="button" id="colunasNenhumaBtn">Desmarcar todas</button>
+        </div>
+        <div id="colunasLista" class="colunas-lista"></div>
+      </details>
+    </div>
+    <p id="colunasFixasAviso" class="help" style="margin:-6px 0 14px;" hidden>Neste formato as colunas são as do modelo de planilha e não mudam. Para escolher as colunas, use "Excel simples" ou "Mesmo padrão do documento lido".</p>
     <div id="consolidadaPageOpts" class="group-controls" style="margin-bottom:14px;" hidden>
       <div>
         <label for="pageModeSel">Abas — lista consolidada (LLI)</label><br>
@@ -231,7 +246,7 @@ Comprimento Total dos Tubos - 113,7 m"></textarea>
 </div>
 
 <script src="pdf-bom.js"></script>
-<script src="app.js?v=20261028"></script>
+<script src="app.js?v=20261209"></script>
 
 <!-- === Botao de volta ao portfolio - cole antes de </body> === -->
 <nav aria-label="Portf&oacute;lio">

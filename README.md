@@ -4,6 +4,15 @@ Cole uma lista de materiais copiada do Excel (ou várias, somadas na mesma conso
 
 ## Novidades desta versão
 
+- **Ler direto do SOLIDWORKS** (botão **🧩 Ler do SOLIDWORKS**, seção 1): escolha uma montagem ou peça e a lista de material vem do próprio modelo, sem exportar BOM nem planilha. Montagem: todos os componentes, subconjuntos inclusive (sem suprimidos, sem "excluir da lista de materiais", sem envelopes), com a quantidade somada. Peça soldada ou chapa metálica: cada item da cut list vira uma linha (quantidade = corpos do item × ocorrências da peça). Peça comum: as propriedades do arquivo e da configuração usada. Precisa do **auxiliar** aberto no PC (veja "Auxiliar do SOLIDWORKS" abaixo).
+  - **Todas as propriedades** viram colunas (Title, TitlePT, Spec, SpecPT, Material, LENGTH, Mass, Dimensões…). Nos perfis/itens de cut list vêm as propriedades do item **e** as da peça soldada a que ele pertence, com o prefixo **"Peça · "** (a Mass da peça inteira não é a do perfil). Comprimento sai sempre em **mm** e massa em **kg**, qualquer que seja a unidade do documento (MMGS, IPS…).
+  - Logo depois da leitura, o painel mostra **todas as propriedades com caixas de marcar**: escolha quais vão para o Excel (a mesma escolha fica em "Colunas do Excel", na seção 6). A exportação passa sozinha para "Mesmo padrão do documento", o formato que leva as propriedades.
+  - **Sem o programa auxiliar aberto**, o botão mostra por que ele é necessário (o site não consegue abrir o assembly) e um botão **⬇ Baixar o programa auxiliar**; a página fica esperando o programa abrir e continua a leitura sozinha. Há também um link fixo de download na seção 1.
+  - Para entender a peça, a ferramenta prefere o datacard em português (**TitlePT**, **SpecPT**, **MaterialPT**) e, célula vazia, cai para Title/Spec/MATERIAL, Denominação, Dimensões/Size; sem datacard nenhum, o item da cut list é o tipo e o nome da peça o detalhe. "Material <not specified>" não conta como material.
+  - Cantoneiras de mesma especificação e comprimentos diferentes (comum na cut list) ficam num item só na lista, mas a otimização de corte recebe **cada comprimento** com a sua quantidade.
+- **Colunas do Excel** (seção 6): nos formatos "Excel simples" e "Mesmo padrão do documento lido", marque quais colunas saem no arquivo. Vale para a pré-visualização e para o arquivo, e a escolha fica guardada no navegador. Nos formatos de modelo (Lista Preliminar, LLI) as colunas são as do modelo.
+- **Coluna em mm volta em mm**: "Comprimento (mm)" / "LENGTH (mm)" saía em metros na exportação no padrão do documento; agora volta na unidade do título.
+
 - **Escrever o item e a ferramenta separa as colunas**: no campo da seção 1 (texto sem tabulação = itens escritos, um por linha) ou no campo **"Escreva o item numa linha"** da seção 2 (Enter ou **+ Adicionar item**). Exemplo:
   ```
   TUBO Ø1.1/2'' SCH. 40 ASME B 36.10
@@ -42,7 +51,27 @@ Cole uma lista de materiais copiada do Excel (ou várias, somadas na mesma conso
   - O nome da aba descarta o começo repetido dos arquivos: sete listas chamadas "LISTA DE MATERIAL - ..." viram abas **AREA 01**, **SUPORTE 1**, **LINHA DE INCÊNDIO** — o Excel só aceita 31 caracteres por aba e o que identifica a lista fica no fim do nome.
   - Os dois têm seletor para inverter (juntar tudo no formato original, ou separar a consolidada em abas por página A4).
 
+## Auxiliar do SOLIDWORKS (`sw/`)
+
+O navegador não abre arquivos do SOLIDWORKS; quem lê é o **lista-corte-sw.exe**, um programa pequeno que roda no PC que tem o SOLIDWORKS e atende a página em `http://127.0.0.1:47321`.
+
+- **Instalar**: baixe o `lista-corte-sw.exe` da [última Release](https://github.com/matheusmerlim1/lista-corte-web/releases/latest) (a própria página mostra o link quando o auxiliar não está aberto) e abra. Fica uma janela preta aberta; fechar a janela encerra o auxiliar e o SOLIDWORKS que ele abriu. Na primeira vez o Windows pode avisar que o programa não é assinado, e o navegador pode perguntar se a página pode acessar dispositivos da rede local: permita (é o próprio PC).
+- **O seu SOLIDWORKS não é usado**: o auxiliar abre um SOLIDWORKS só dele (minimizado), abre os arquivos **somente leitura** e nunca salva nada. Ele fica aberto entre leituras (a segunda leitura é rápida) e fecha junto com o auxiliar.
+- **Atualização automática**: a página no GitHub Pages é sempre a mais nova. O auxiliar confere a última Release ao abrir e a cada 6 h; havendo versão nova, baixa, troca o próprio .exe e reinicia. Se a página precisar de um auxiliar mais novo (constante `SW_PROTOCOLO_MIN` no `app.js` × `PROTOCOLO` no auxiliar), ela mostra o botão **Atualizar auxiliar**.
+- **Publicar versão nova do auxiliar**: altere `sw/`, suba `VERSAO` em `sw/lista_corte_sw.py` e faça push na `main`. O workflow `.github/workflows/auxiliar-sw.yml` roda os testes, gera o .exe (PyInstaller) e cria a Release `sw-vX.Y.Z`; os auxiliares instalados pegam sozinhos. Se a conversa com a página mudar, suba também `PROTOCOLO` e `SW_PROTOCOLO_MIN`.
+- **Segurança**: só responde a `127.0.0.1` e só a pedidos vindos desta página (GitHub Pages ou `index.html` aberto do disco); qualquer outro site recebe 403.
+- **Sem a página**: `lista-corte-sw.exe --ler "C:\...\montagem.SLDASM"` imprime a tabela (TSV).
+- **Rodar do código**: `python -m pip install -r sw/requirements.txt` e `python sw/lista_corte_sw.py`; gerar o .exe localmente: `swuild_exe.bat`.
+
+Arquivos: `sw/lista_corte_sw.py` (servidor, atualização), `sw/leitor_sw.py` (leitura no SOLIDWORKS pela API COM), `sw/tabela.py` (junta as ocorrências numa tabela; lógica pura, testada em `sw/testes/`).
+
 ## Conferência
+
+`node tools/test_sw.js` simula o auxiliar (servidor falso na porta 47321) e confere a leitura do
+SOLIDWORKS e a escolha de colunas: auxiliar ausente/antigo, TitlePT/SpecPT preferidos, LENGTH em mm,
+Dimensões vazia, Description em inglês, cantoneiras de comprimentos diferentes no corte, colunas
+desmarcadas fora da prévia e do arquivo. Feche o auxiliar de verdade antes (a porta é a mesma).
+`python -m unittest discover -s sw/testes` testa a montagem da tabela e a conversão de unidades.
 
 `node tools/test_listas.js` abre a página num Chrome sem janela, solta as listas de
 `referencias/` como se viessem arrastadas do Windows e confere 11 pontos: contagem de itens,
@@ -138,6 +167,7 @@ Os `.xlsx` de referência que deram origem aos modelos **não fazem parte deste 
 - `index.html` — só a estrutura da página (marcação HTML).
 - `styles.css` — todo o CSS (tema claro/escuro, layout, tabela editável, cartões de grupo, desenhos de corte).
 - `app.js` — toda a lógica (parsing/agrupamento, interpretação da descrição, algoritmos de corte, leitura/escrita de `.xlsx`, geração das planilhas, wiring da interface) e os dois modelos de planilha embutidos em base64. Comentado por seção no topo do arquivo.
+- `sw/` — auxiliar do SOLIDWORKS (Python → `lista-corte-sw.exe`); `.github/workflows/auxiliar-sw.yml` publica as Releases dele.
 - `.gitignore` — mantém fora do repositório as planilhas de projeto real que deram origem aos modelos.
 
 Os três arquivos precisam ficar na mesma pasta (é assim que o `index.html` os referencia). Nenhum dos dois (CSS/JS) usa bundler nem módulos — são carregados direto pela tag `<link>`/`<script>` do `index.html`.

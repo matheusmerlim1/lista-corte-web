@@ -379,3 +379,22 @@ mark.wkey{ display:inline; padding:1px 5px; margin:0; font-family:"IBM Plex Mono
 .btn-link{ background:none; border:0; padding:4px 0; color:var(--accent); cursor:pointer;
   font:inherit; font-size:12.5px; text-decoration:underline; }
 .whelp__chaves td:first-child{ white-space:nowrap; }
+
+  /* auxiliar do SOLIDWORKS (seção 1) */
+  .sw-panel p{margin:4px 0; color:var(--ink);}
+  .sw-panel .sw-acoes{display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;}
+  .sw-panel .sw-barra{height:6px; background:var(--border); border-radius:3px; overflow:hidden; margin-top:6px;}
+  .sw-panel .sw-barra > span{display:block; height:100%; background:var(--accent, #2b6cb0); transition:width .3s;}
+  .sw-panel.err p:first-child{color:var(--bad);}
+
+  /* colunas do Excel (seção 6) */
+  .colunas-wrap{margin-bottom:14px; background:var(--surface-2); border:1px solid var(--border);
+    border-radius:var(--radius); padding:8px 12px;}
+  .colunas-wrap summary{cursor:pointer; font-weight:600; color:var(--ink);}
+  .colunas-resumo{font-weight:400; color:var(--muted); font-size:13px; margin-left:6px;}
+  .colunas-lista{display:flex; flex-wrap:wrap; gap:6px 14px;}
+  .colunas-lista label{display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--ink); cursor:pointer;}
+  .colunas-lista label.desligada{color:var(--muted); text-decoration:line-through;}
+  .sw-panel .sw-baixar a.btn-primary{text-decoration:none; display:inline-flex; align-items:center; gap:6px;}
+  .sw-panel .sw-passos{margin:8px 0 4px 18px; color:var(--ink);}
+  .sw-panel .sw-passos li{margin:3px 0; color:var(--ink);}

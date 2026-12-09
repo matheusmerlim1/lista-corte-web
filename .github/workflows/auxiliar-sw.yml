@@ -1,0 +1,57 @@
+# Gera o lista-corte-sw.exe e publica uma Release sempre que a VERSAO em sw/lista_corte_sw.py mudar.
+# Os auxiliares já instalados conferem a última Release ao abrir (e a cada 6 h) e se atualizam sozinhos.
+# Para lançar uma versão nova: altere o código em sw/, suba VERSAO e faça push na main.
+name: Auxiliar SOLIDWORKS
+
+on:
+  push:
+    branches: [main]
+    paths: ["sw/**", ".github/workflows/auxiliar-sw.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Dependências
+        run: python -m pip install -r sw/requirements.txt
+
+      - name: Testes do auxiliar
+        run: python -m unittest discover -s sw/testes -v
+
+      - name: Versão
+        id: versao
+        shell: bash
+        run: |
+          V=$(python -c "import re;print(re.search(r'^VERSAO = \"([^\"]+)\"', open('sw/lista_corte_sw.py', encoding='utf-8').read(), re.M).group(1))")
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "sw-v$V" > /dev/null 2>&1; then echo "existe=1" >> "$GITHUB_OUTPUT"; else echo "existe=0" >> "$GITHUB_OUTPUT"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Gerar o .exe
+        if: steps.versao.outputs.existe == '0'
+        working-directory: sw
+        run: >
+          python -m PyInstaller --noconfirm --clean --onefile --console --name lista-corte-sw
+          --hidden-import win32timezone --hidden-import leitor_sw --hidden-import tabela
+          --paths . lista_corte_sw.py
+
+      - name: Publicar a Release
+        if: steps.versao.outputs.existe == '0'
+        shell: bash
+        run: |
+          gh release create "sw-v${{ steps.versao.outputs.v }}" sw/dist/lista-corte-sw.exe \
+            --title "Auxiliar SOLIDWORKS ${{ steps.versao.outputs.v }}" \
+            --notes "Auxiliar da página Lista & Corte para ler montagens e peças direto do SOLIDWORKS. Os auxiliares abertos se atualizam sozinhos."
+        env:
+          GH_TOKEN: ${{ github.token }}
